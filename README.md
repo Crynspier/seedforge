@@ -2,6 +2,8 @@
 
 **Asymmetric inverse-procedural micro-codec compiling tileable textures into 64–256 byte deterministic bytecode programs (`.sfg`) with a `6.1 KB` zero-dependency PBR decoder.**
 
+**[Live Interactive Studio & URL-Hash Gallery](https://crynspier.github.io/seedforge/)**
+
 Instead of shipping megabytes of static PNG/WebP tiling textures that blur under magnification, `SeedForge` fits a compact, fixed-ISA procedural bytecode program on the 2D torus $\mathbb{T}^2 = [0, 1)^2$. Every `.sfg` file decodes cleanly at **infinite resolution** into seamlessly tileable **Albedo, Height, Roughness, and Tangent-Space Normal** maps—and fits inside a shareable `#sfg=...` URL hash with zero backend storage.
 
 ## Highlights
