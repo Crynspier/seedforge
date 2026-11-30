@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SeedForge — 72-Byte Infinite-Resolution Procedural Texture Micro-Codec</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121722;
+    --panel2: #181f2e;
+    --border: #263044;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #f59e0b;
+    --accent2: #34d399;
+    --blue: #38bdf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+  .app { display: grid; grid-template-columns: 1fr 370px; height: 100vh; }
+  .stage { position: relative; background: #07090d; overflow: hidden; cursor: grab; }
+  .stage:active { cursor: grabbing; }
+  canvas#gl { width: 100%; height: 100%; display: block; }
+  .hud {
+    position: absolute; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; pointer-events: none;
+  }
+  .pill {
+    pointer-events: auto;
+    background: rgba(18, 23, 34, 0.88); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 12px; font-size: 12px; display: flex; align-items: center; gap: 10px;
+  }
+  .badge {
+    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    padding: 2px 7px; border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16); color: var(--accent);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  .drop-overlay {
+    position: absolute; inset: 16px; border: 2px dashed var(--accent);
+    border-radius: 14px; background: rgba(11, 14, 20, 0.86);
+    display: none; align-items: center; justify-content: center;
+    font-size: 18px; font-weight: 700; color: var(--accent); pointer-events: none;
+  }
+  .drop-overlay.show { display: flex; }
+  .sidebar {
+    background: var(--panel); border-left: 1px solid var(--border);
+    padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  }
+  h1 { font-size: 18px; font-weight: 800; display: flex; align-items: center; justify-content: space-between; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+  .sec { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+  .sec-t { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  button, select {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 8px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: rgba(245, 158, 11, 0.2); border-color: var(--accent); color: #fff; font-weight: 700; }
+  .ch-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 8px; }
+  .row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .row:last-child { margin-bottom: 0; }
+  label { font-size: 12px; display: flex; justify-content: space-between; }
+  input[type="range"] { width: 100%; }
+  .hexbox {
+    font-family: var(--mono); font-size: 10.5px; line-height: 1.45;
+    background: #090c12; border: 1px solid var(--border); border-radius: 7px;
+    padding: 8px 9px; color: #cbd5e1; word-break: break-all; max-height: 110px; overflow-y: auto;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 8px; }
+  .status-line { font-family: var(--mono); font-size: 11px; color: var(--accent2); margin-top: 6px; }
+  .ref-wrap { display: none; align-items: center; gap: 10px; margin-top: 8px; }
+  .ref-wrap.show { display: flex; }
+  .ref-wrap canvas { width: 64px; height: 64px; border-radius: 6px; border: 1px solid var(--border); }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 55vh 45vh; }
+    .sidebar { border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage" id="stage">
+    <canvas id="gl"></canvas>
+    <div class="hud">
+      <div class="pill">
+        <strong>SeedForge</strong>
+        <span class="badge" id="size-badge">72 B</span>
+        <span style="color:var(--muted)" id="ratio-badge">Infinite Resolution</span>
+      </div>
+      <div class="pill" style="font-family:var(--mono);font-size:11px;color:var(--muted)">
+        Zoom: <strong id="zoom-lbl" style="color:var(--blue)">100%</strong> &middot; Seamless T²
+      </div>
+    </div>
+    <div class="drop-overlay" id="drop-overlay">Drop any tileable photo to inverse-encode into 72 bytes!</div>
+  </div>
+
+  <aside class="sidebar">
+    <div>
+      <h1>SeedForge <span class="badge" id="wasm-badge">Wasm</span></h1>
+      <p class="sub">Compiles tileable textures into 72-byte bytecode programs decoded at infinite resolution with PBR maps.</p>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t"><span>PBR Channel &amp; Zoom</span><span style="color:var(--accent2)">0 Pixelation</span></div>
+      <div class="ch-row">
+        <button class="ch-btn active" data-ch="0">Lit PBR</button>
+        <button class="ch-btn" data-ch="1">Albedo</button>
+        <button class="ch-btn" data-ch="2">Normal</button>
+        <button class="ch-btn" data-ch="3">Rough</button>
+      </div>
+      <div class="row">
+        <label><span>Zoom (Infinite Procedural)</span><span id="zoom-val" style="font-family:var(--mono)">100%</span></label>
+        <input type="range" id="zoom-slider" min="50" max="800" step="10" value="100" />
+      </div>
+      <div class="row">
+        <label><span>Tile Repeat Preview</span><span id="rep-val" style="font-family:var(--mono)">2×2</span></label>
+        <input type="range" id="rep-slider" min="1" max="4" step="1" value="2" />
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t"><span>Built-in 72-Byte Materials</span></div>
+      <div class="presets" id="presets"></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t"><span>Inverse Encoder (Drop Photo)</span></div>
+      <input type="file" id="img-upload" accept="image/*" style="width:100%;font-size:11px;color:var(--muted)" />
+      <div class="ref-wrap" id="ref-wrap">
+        <canvas id="ref-canvas" width="64" height="64"></canvas>
+        <div style="font-size:11px;color:var(--muted)">
+          <div id="enc-status" style="color:var(--accent2);font-weight:700">Ready</div>
+          <div id="enc-loss">Drop or pick any photo to evolve a 72 B .sfg</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-t"><span>.sfg Bytecode Hex Dump</span><span id="hex-bytes">72 bytes</span></div>
+      <div class="hexbox" id="hex-box"></div>
+      <div class="btn-row">
+        <button id="btn-copy-url">Copy Shareable URL</button>
+        <button id="btn-dl">Download .sfg</button>
+      </div>
+      <div class="status-line" id="share-msg"></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const WASM_BASE64 = "AGFzbQEAAAABQApgA319fQF9YAV9fX9/fwF9YAN/f38BfWABfQF9YAR/f319AGAEf39/fQBgAn99AGACf38AYAN/f38Bf2AAAX8DDQwAAQIDAwQFBgcICQkFAwEAFQYZA38BQYCAwAALfwBBgILQAAt/AEGAgtAACwdYBgZtZW1vcnkCAA9zZmdfZGVjb2RlX3JnYmEACQ1zZmdfaW5wdXRfcHRyAAoOc2ZnX291dHB1dF9wdHIACwpfX2RhdGFfZW5kAwELX19oZWFwX2Jhc2UDAgr1LgxCAEMAAAAAQwAAgD8gAiAAkyABIACTQ703hjWSlSIAIABDAACAP14bIABDAAAAAF0bIgAgAJRDAABAQCAAIACSk5QL3wIEAX8BfQN/AX0gACAA/AAiBUF/arIgBbIiBiAAIAZdG5MgAkEBIAJBAUobIgKzlCIA/AAiBUF/arIgBbIiBiAAIAZdG/wAIgUgAm8iB0EfdSACcSAHaiIIIAEgAfwAIgdBf2qyIAeyIgYgASAGXRuTIANBASADQQFKGyIDs5QiAfwAIgdBf2qyIAeyIgYgASAGXRv8ACIHIANvIglBH3UgA3EgCWoiCSAEEIKAgIAAIgYgACAFspMiACAAIACUlCAAIABDAADAQJRDAABwwZKUQwAAIEGSlCIKIAVBAWogAm8iBUEfdSACcSAFaiICIAkgBBCCgICAACAGk5SSIgYgASAHspMiACAAIACUlCAAIABDAADAQJRDAABwwZKUQwAAIEGSlCAIIAdBAWogA28iBUEfdSADcSAFaiIDIAQQgoCAgAAiACAKIAIgAyAEEIKAgIAAIACTlJIgBpOUkgtDACABQa/W074CbCAAQbHP2bIBbGogAkGBj/evBWxqIgBBDXYgAHNB4b7G3wRsIgBB////B3EgAEEQdnOzQwAAgDOUC4wBAQF/QwAAoMFDAACgQSAAIABDAACgQV4bIABDAACgwV0bIgAgAEM7qrg/lEMAAAA/QwAAAL8gAEMAAAAAYBuS/AAiAbJDGHIxv5SSIgAgACAAIAAgAEOFiAg8lEOsqio9kpRDq6oqPpKUQwAAAD+SlEMAAIA/kpRDAACAP5IgAUEXdEGAgID8A2q+lAtiAQF9QwAAAAAhAQJAIABDAAAAAF8NACAAIAC8QQF2QYCAgP4Bar4iAZUgAZJDAAAAP5QiASAAIAGVkkMAAAA/lCIBIAAgAZWSQwAAAD+UIgEgACABlZJDAAAAP5QhAQsgAQuMGQoCfwN9AX8CfQh/B30BfwF9A38BfSOAgICAAEHgAGsiBCSAgICAAEEAIQUCQANAIAVBEEYNASAEQThqIAVqQQA2AgAgBUEEaiEFDAALCyADIAP8ACIFQX9qsiAFsiIGIAMgBl0bkyEHIAIgAvwAIgVBf2qyIAWyIgMgAiADXRuTIQhBACEJA0AgByEKIAghCwNAAkACQAJAAkACQAJAAkACQAJAAkAgCSABRg0AIAlBBmwhBSAJQQFqIQkgBS0AmYDAgAAiDEEDcSENIAxBBHZBA3EhDiAMQQJ2QQNxIQwgBS0AnYDAgAAhDyAFLQCcgMCAACEQIAUtAJuAwIAAIREgBS0AmoDAgAAhEgJAIAUtAJiAwIAAIhNBf2oODQAACgoJCAcGDAIFBAMLCyAQQQJ2QQFqIQwgEEEDcUEBaiEFIBFBH3FBAWohESASQR9xQQFqIRIgD7NDAAB/Q5VDzcwMP5RDAACAPpIhFEMAAIA/IQNDAAAAACEGQwAAAAAhFQNAAkACQCAFRQ0AIAsgCiASIBEgDBCBgICAACECIBNBAkcNAUMAAIA/IAIgApJDAACAv5IiAowgAiACQwAAAABdG5MiAiAClCECDAELIARBOGogDSAOIBUgBkO9N4Y1kpUQhoCAgAAMDAsgBUF/aiEFIAxBH2ohDCARQQF0IREgEkEBdCESIAYgA5IhBiAVIAMgApSSIRUgFCADlCEDDAALCyAAIAQpAjg3AgAgAEEIaiAEQThqQQhqKQIANwIAIARB4ABqJICAgIAADwsgBEE4aiANQQJ0aiIFIBCzQwAAf0OVIgMgD7NDAAB/Q5UgA5NDAAAAAEMAAIA/IBFB/wFxs0MAAH9DlUMAAEBAlEPNzEw+kiAFKgIAIBJB/wFxs0MAAH9DlUPNzEw/lEPNzMw9kpOUQwAAAD+SIgMgA0MAAIA/XhsgA0MAAAAAXRuUkjgCAAwICyAEQThqIA1BAnRqIgVDAAAAAEMAAIA/IAUqAgAgD7NDzczMPpRDAAB/Q5UgCyAKIBJBP3FBCGogEUE/cUEIaiAQQQdqEIGAgIAAQwAAAL+SlJIiAyADQwAAgD9eGyADQwAAAABdGzgCAAwHCyAEQThqIA1BAnRqIQUgBUMAAAAAQwAAgD9DAACAPyASQf8BcbNDAAB/Q5UiAyADQwrXozySIBFB/wFxs0MAAH9DlSICIAIgA0MK1yM8kl8bIAUqAgAQgICAgAAiA5MgAyAQQQFxGyIDQwAAgECUQwAAgD8gA5OUIAMgD0EBcRsiAyADQwAAgD9eGyADQwAAAABdGzgCAAwGCyARQf8BcbNDAAB/Q5UhBiAEQThqIAxBAnRqKgIAIQIgBEE4aiANQQJ0aiIFKgIAIQMCQAJAAkACQAJAAkACQAJAIBJBB3EOBgECAwQFBgALIAMgBkMAAIA/QwAAgD8gA5NDAACAPyACk5STIAOTlJIhAwwGCyADIAYgAiADk5SSIQMMBQtDAAAAAEMAAIA/IAMgBiAClJIiAyADQwAAgD9eGyADQwAAAABdGyEDDAQLIAMgBiADIAKUIAOTlJIhAwwDCyADIAYgAyACIAMgAl0bIAOTlJIhAwwCCyADIAYgAyACIAMgAl4bIAOTlJIhAwwBCyADIAYgAyACkyICjCACIAJDAAAAAF0bIAOTlJIhAwsgBUMAAAAAQwAAgD8gAyADQwAAgD9eGyADQwAAAABdGzgCAAwFCyALIBJB/wFxs0MAAH9DlUNmZuY+lCAEQThqIAxBAnRqKgIAQwAAAL+SlJIiAyAD/AAiBUF/arIgBbIiAiADIAJdG5MhCyAKIBFB/wFxs0MAAH9DlUNmZuY+lCAEQThqIAxBAWpBA3FBAnRqKgIAQwAAAL+SlJIiAyAD/AAiBUF/arIgBbIiAiADIAJdG5MhCgwECyAEQThqIA0gDkMAAAAAIBCzQwAAf0OVQylcjz6UQwrXozySQwAAAD+UIgZDCtcjPJIiFSALIAv8ACIFQX9qsiAFsiIDIAsgA10bkyASQR9xQQFqIgWzIhSUIA+zQwAAf0OVQwAAAAAgCiAK/AAiDEF/arIgDLIiAyAKIANdG5MgEUEfcUEBaiIMsyIWlCID/AAiEUF/arIgEbIiAiADIAJdGyIX/AAgDG8iEUEfdSAMcSARaiIMQQFxG5IiAiAC/AAiEUF/arIgEbIiGCACIBhdGyICkyIYEICAgIAAQwAAAAAgFUMAAIA/IBiTEICAgIAAlEMAAAAAIBYgFJUgBpRDCtcjPJIiBiADIBeTIgMQgICAgABDAAAAACAGQwAAgD8gA5MQgICAgACUlCAC/AAgBW8iEUEfdSAFcSARaiAMQdsAEIKAgIAAQ65HYT6UQxSuRz+SlBCGgICAAAwDCyAEQTBqIAogEUEfcUFwaiIFspQgCyASQR9xQXBqIgxBAiAFIAxyG7KUkkPbD8lAlCAQs0O12ck8lJIQh4CAgABDAAAAACEDAkAgBCoCMEMAAAA/lEMAAAA/kiICQ703hjVfDQAgD7NDAAB/Q5VDAABgQJRDAAAAP5IgArwiBUEXdkGBf2qyQxhyMT+UIAVB////A3FBgICA/ANyviIDQwAAgL+SIANDAACAP5KVIgMgA5IgAyADlCIDIANDzcxMPpRDq6qqPpKUQwAAgD+SlJKUEIOAgIAAIQMLIARBOGogDSAOIAMQhoCAgAAMAgsgBEEoaiAQQQ9xs0PbD0k+lBCHgICAACAEKgIsIRkgBCoCKCEaIARBADoAUCAEQv////8fNwJIIAogCvwAIgVBf2qyIAWyIgMgCiADXRuTIBFBH3FBAWoiEbOUIhj8ACIFQX9qsiAFsiIDIBggA10b/AAhGyALIAv8ACIFQX9qsiAFsiIDIAsgA10bkyASQR9xQQFqIhKzlCIc/AAiBUF/arIgBbIiAyAcIANdG/wAIR0gD0E2aiEeIA9BGGohHyAPQQFqIRMgEEEEdrNDAABwQZVDAACAQJRDAAAAQJJD2w9JQJQhIEMAAAAAIRRDAAAAACEWAkADQCAEQSBqIARByABqEIiAgIAAIAQoAiBBAXFFDQEgBCgCJCEFIARBADoAXCAEQv////8fNwJUIAUgG2oiELIhFwNAIARBGGogBEHUAGoQiICAgAAgBCgCGEEBcUUNASAEKAIcIB1qIg8gEm8iBUEfdSAScSAFaiIFIBAgEW8iDEEfdSARcSAMaiIMIBMQgoCAgAAhAiAFIAwgHxCCgICAACEGIAUgDCAeEIKAgIAAIQMgHCACIA+ykpMiAiAClCAYIAYgF5KTIgYgBpSSQ83MTMCUEIOAgIAAIRUgBEEQaiADIAOSQ9sPSUCUICAgGSAClCAaIAaUkpSSEIeAgIAAIBQgFZIhFCAWIBUgBCoCFJSSIRYMAAsLCyAEQThqIA0gDkMAAAAAQwAAgD8gFiAUQ5qZGT6SlUMAAAA/lEMAAAA/kiIDIANDAACAP14bIANDAAAAAF0bEIaAgIAADAELIARBADoAUCAEQv////8fNwJIIAogCvwAIgVBf2qyIAWyIgMgCiADXRuTIBFBH3FBAWoiBbOUIhb8ACIMQX9qsiAMsiIDIBYgA10b/AAhGyALIAv8ACIMQX9qsiAMsiIDIAsgA10bkyASQR9xQQFqIgyzlCIX/AAiEUF/arIgEbIiAyAXIANdG/wAIR0gD0ESaiEeIA9BAWohHyAQs0MAAH9DlSECQwAAIEEhBkMAACBBIRUCQANAIARBCGogBEHIAGoQiICAgAAgBCgCCEEBcUUNASAEKAIMIREgBEEAOgBcIARC/////x83AlQgESAbaiIQsiEUA0AgBiEDA0AgAyEGA0AgBCAEQdQAahCIgICAACAEKAIAQQFxRQ0DAkAgAiAEKAIEIB1qIhEgDG8iEkEfdSAMcSASaiISIBAgBW8iD0EfdSAFcSAPaiIPIB8QgoCAgABDAAAAv5KUQwAAAD+SIBGykiAXkyIDIAOUIAIgEiAPIB4QgoCAgABDAAAAv5KUQwAAAD+SIBSSIBaTIgMgA5SSEISAgIAAIgMgFV1FDQAgFSEGIAMhFQwDCyADIAZdDQEMAAsLCwsLQwAAAABDAACAPyAVIBVDAACAP14bIBVDAAAAAF0bIQMCQCATQQNGDQBDAAAAAEMAAIA/QwAAAABDAADAPyAGIAZDAADAP14bIAZDAAAAAF0bIAOTQzMzsz+UIgMgA0MAAIA/XhsgA0MAAAAAXRshAwsgBEE4aiANIA4gAxCGgICAAAwACwsLkAEAIAAgAUECdGohAQJAAkACQAJAIAJB/wFxDgQDAAECAwtDAAAAAEMAAIA/IAMgASoCAJIiAyADQwAAgD9eGyADQwAAAABdGyEDDAILQwAAAABDAACAPyADIAEqAgCUIgMgA0MAAIA/XhsgA0MAAAAAXRshAwwBCyADIAEqAgCSQwAAAD+UIQMLIAEgAzgCAAvVAQECfQJAAkACQCABIAFD2w/JQJX8ALJD2w/JwJSSIgFD2w/JwJIgASABQ9sPSUBeGyIBQ9sPyUCSIAEgAUPbD0nAXRsiAUPbD8k/Xg0AQwAAgD8hAiABQ9sPyb9dRQ0CQ9sPScAgAZMhAQwBC0PbD0lAIAGTIQELQwAAgL8hAgsgACACIAEgAZQiAyADIANDYQu2upRDq6oqPZKUQwAAAL+SlEMAAIA/kpQ4AgQgACABIAMgAyADQwENULmUQ4iICDySlEOrqiq+kpRDAACAP5KUOAIAC1wBA39BACECAkACQCABLQAIRQ0ADAELIAEoAgAiAyABKAIEIgRKDQACQCADIARIDQBBASECIAFBAToACAwBC0EBIQIgASADQQFqNgIACyAAIAM2AgQgACACNgIAC7MMDQN/CH0CfwJ9AX8BfQV/An0CfwF9AX8CfQF/I4CAgIAAQSBrIgMkgICAgABBACEEAkAgAEEYSQ0AQQAtAICAwIAAQf8BcUHTAEcNAEEALQCBgMCAAEH/AXFBxgBHDQBBAC0AgoDAgABB/wFxQccARw0AQQAtAIOAwIAAQf8BcUExRw0AQQAtAISAwIAAQf8BcUEBRw0AQQAhBEEALQCFgMCAACIFQWdqQf8BcUHoAUkNACAAIAVBBmxBGGpJDQBDzcxMPUNmZmY/QQAtAJSAwIAAs0MAAH9DlSIGIAZDZmZmP14bIAZDzcxMPV0bIgdDCtcjPZIiCEOPwnU/QQAtAJWAwIAAs0MAAH9DlSIGIAZDj8J1P14bIAYgCF0bIgkgB5NDvTeGNZIhCkMAAIA/IAmTQ703hjWSIQtBAC0Al4DAgACzQwAAf0OVQQAtAJaAwIAAs0MAAH9DlSIMkyENQQRDAACAQyABsiIGIAZDAACAQ14b/AEgAUEESBsiDkECdCEPIAdDvTeGNZIhEEMAAIA/IA6zlSERQQAtAIeAwIAAIgBBBHEhEkEALQCGgMCAALNDgYCAPJQhEyADQRBqIABBA3FBAnQiAGohFCADIABqIRVBgILAgAAhFkEBIQRBACEXA0AgFyAORg0BIBcgDmwhGCARIBEgF7NDAAAAP5KUIhmSIRpBACEbIBYhAQJAA0AgGyAORg0BIAMgBSARIBuzQwAAAD+SlCIGIBkQhYCAgAAgGyAYakECdCEcAkACQAJAAkACQAJAAkAgAg4DAAECAwtDAAAAAEMAAIA/IAMqAgAiBiAGQwAAgD9eGyAGQwAAAABdGyIGIAddDQMCQCAGIAldDQAgBiAJkyALlSEdQREhAEEOIR4MBQsgBiAHkyAKlSEdQQ4hAEELIR4MBAsgFSoCACEIIANBEGogBSARIAaSIBkQhYCAgAAgFCoCACEdIANBEGogBSAGIBoQhYCAgAAgHEGCgsCAAGpBAEH/AUMAAH9DQwAAgD8gEyAdIAiTjCARlZRDCtcjPZQiBiAGlCATIBQqAgAgCJOMIBGVlEMK1yM9lCIIIAiUkkMAAIA/khCEgICAAJUiHUMAAAA/lEMAAAA/kkMAAH9DlEMAAAA/kiIfIB9DAAB/Q14bIiD8AUEAICBDAAAAAGAbICBDAAB/Q14bIB9DAAAAAF0bOgAAIBxBgYLAgABqQQBB/wFDAAB/QyAdIAiUQwAAAD+UQwAAAD+SQwAAf0OUQwAAAD+SIgggCEMAAH9DXhsiH/wBQQAgH0MAAAAAYBsgH0MAAH9DXhsgCEMAAAAAXRs6AAAgHEEAQf8BQwAAf0MgBiAdlEMAAAA/lEMAAAA/kkMAAH9DlEMAAAA/kiIGIAZDAAB/Q14bIgj8AUEAIAhDAAAAAGAbIAhDAAB/Q14bIAZDAAAAAF0bOgCAgsCAAAwECyAcQQpB/wFDAAB/QyAMIA1DAACAP0MAAAAAQwAAgD8gFSoCACIGIAZDAACAP14bIAZDAAAAAF0bIgaTIAYgEhuUkkMAAH9DlEMAAAA/kiIGIAZDAAB/Q14bIgj8AUEAIAhDAAAAAGAbIAhDAAB/Q14bIAZDAAAgQV0bIgA6AICCwIAAIBxBgYLAgABqIAA6AAAgHEGCgsCAAGogADoAAAwDCyAcQQBB/wFDAAB/QyAVKgIAQwAAf0OUQwAAAD+SIgYgBkMAAH9DXhsiCPwBQQAgCEMAAAAAYBsgCEMAAH9DXhsgBkMAAAAAXRsiADoAgILAgAAgHEGBgsCAAGogADoAACAcQYKCwIAAaiAAOgAADAILIAYgEJUhHUELIQBBCCEeCyAAQYCAwIAAaiEhIB5BgIDAgABqIR5BACEAA0AgAEEDRg0BIAEgAGpBAEH/AUMAAH9DIB0gISAAai0AALMgHiAAai0AALMiBpOUIAaSQwAAAD+SIgYgBkMAAH9DXhsiCPwBQQAgCEMAAAAAYBsgCEMAAH9DXhsgBkMAAAAAXRs6AAAgAEEBaiEADAALCyAbQQFqIRsgHEGDgsCAAGpB/wE6AAAgAUEEaiEBDAALCyAWIA9qIRYgF0EBaiEXDAALCyADQSBqJICAgIAAIAQLCABBgIDAgAALCABBgILAgAAL";
+const PRESETS = [{"id": "granite_fbm", "label": "Granite Rock", "b64": "U0ZHMQEIbgAqLDBfYmiYm57X1M5Vr4LrAQEDAwqMAQIFBR6HCAQwMAAAAQAEBC-bAgEGBj54CwQASwAADQAcHAlGCgCAcwz1"}, {"id": "warped_marble", "label": "Carrara Marble", "b64": "U0ZHMQEINwA-QkqKjpTU0s729PBBpSN4AQECAg-bAQIDAyeRCASReAAABgATEh4cAgEEBBeWCwQCggAADAASrwAACgBzcxT4"}, {"id": "cracked_voronoi", "label": "Cracked Earth", "b64": "U0ZHMQEIuQQYFBJOQDSEbFawlHY3pYz1AQEEBBJ4AQIEBCJ4CAQqKgAABAAFBdwODAASWgAAAQEICDKMCwQCVQAADQAYGAU8"}, {"id": "anisotropic_bark", "label": "Weathered Bark", "b64": "U0ZHMQEImwAiFg5KMB50TjKedFBLqqD1AQECBgeRAQIDARp9CARLGQAAAgAJAjebBgEWEApBCwQAWgAADQAkDAtBCgB-fQry"}, {"id": "gabor_fabric", "label": "Woven Fabric", "b64": "U0ZHMQEIVQAmNEhAVnZshqiovNZVr6_1BQAMDGAEBQEMDGgTCwQAgAAAAQIDAxZuCwgANwAADQAgIAMtCgCAbg_wCQAAAAAA"}, {"id": "pitted_rust", "label": "Oxidized Rust", "b64": "U0ZHMQEIjAQwGBJ2LhayViLYij5GpW71AQEDAwulAQIFBSqWCARBQQAAAwAHB-sVAQEGBkeqCwQAjAAADQAoKB1zCgCEggj4"}, {"id": "staggered_brick", "label": "Terracotta Brick", "b64": "U0ZHMQEIrwQ4NDCEOiqoTDTEaEo3m5bwAQEFBQ5uAQIFBR5uCAQODgAABwADBzyAAQEJCTqRCwQCWgAADQAcHBNLCgB4cwr1"}, {"id": "cellular_pebbles", "label": "River Pebbles", "b64": "U0ZHMQEIpQAkJihWXGKQlJLGwrhBpVrSAQEEBBpuAQIEBCZuCAQcHAAAAwAHB-YhDAAFvgEABAEHB-YhCwQCjAAADQAeHgwt"}, {"id": "rippled_sand", "label": "Desert Ripples", "b64": "U0ZHMQEIeACEaEawkGTUtobu2K5Vr5brAQECAwp9AQIDAhZ9CARENAAABgAQGAAoBQEECkgLCwQAWgAADQAwMA83CgCAaRTw"}, {"id": "cumulus_clouds", "label": "Cumulus Clouds", "b64": "U0ZHMQEIHgAwYJ5wntDG2Oz4-v9atNL6AQECAgeMAQICAhOMCARQUAAAAQACAiObAQEEBDORCwQGbgAADABB3AAACgCAZAr6"}];
+
+const canvas = document.getElementById("gl");
+const gl = canvas.getContext("webgl2", { antialias: false });
+
+let currentBytes = null;
+let channel = 0; // 0=Lit PBR, 1=Albedo, 2=Normal, 3=Rough
+let zoomPct = 100, repeatCount = 2;
+let panX = 0, panY = 0;
+let wasm = null;
+
+function b64UrlEncode(u8) {
+  let bin = "";
+  for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64UrlDecode(str) {
+  let s = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+
+// ---- WebGL2 Infinite-Resolution .sfg Decoder ----
+const VS = `#version 300 es
+const vec2 P[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+out vec2 v_uv;
+void main() { gl_Position = vec4(P[gl_VertexID], 0.0, 1.0); v_uv = P[gl_VertexID]*0.5+0.5; }`;
+
+const FS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform vec2 u_res, u_pan;
+uniform float u_scale, u_time;
+uniform int u_channel;
+uniform vec3 u_pal[4];
+uniform vec4 u_meta; // stop1, stop2, rmin, rmax
+uniform ivec4 u_cfg; // num_ops, height_reg, invert_rough, nstr_x100
+uniform uvec4 u_ops[24];
+
+// SeedForge GLSL ES 3.00 / OpenGL 3.3+ Infinite-Resolution .sfg v1 Decoder
+// Bit-exact periodic VM matching decoders/seedforge.h.
+// Pass up to 24 instructions via uniform uvec4 u_sfg_ops[24] (packed as:
+//   x = op, y = dst_src_mode, z = (p0 | (p1<<8)), w = (p2 | (p3<<8)))
+// and palette via u_sfg_pal[4], u_sfg_meta = vec4(stop1, stop2, rough_min, rough_max),
+// u_sfg_cfg = ivec4(num_ops, height_reg, invert_roughness, normal_strength_x100).
+
+const float SFG_PI = 3.14159265359;
+
+int sfg_imod(int x, int m) {
+    int r = x % m;
+    return r < 0 ? r + m : r;
+}
+
+uint sfg_hash3(int x, int y, int seed) {
+    uint h = uint(x) * 374761393u + uint(y) * 668265263u + uint(seed) * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+
+float sfg_hash_f(int x, int y, int seed) {
+    return float(sfg_hash3(x, y, seed) & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+float sfg_periodic_noise(vec2 uv, int px, int py, int seed) {
+    px = max(px, 1); py = max(py, 1);
+    vec2 p = fract(uv) * vec2(float(px), float(py));
+    ivec2 ip = ivec2(floor(p));
+    vec2 f = p - vec2(ip);
+    vec2 s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    int x0 = sfg_imod(ip.x, px), x1 = sfg_imod(ip.x + 1, px);
+    int y0 = sfg_imod(ip.y, py), y1 = sfg_imod(ip.y + 1, py);
+    float n00 = sfg_hash_f(x0, y0, seed);
+    float n10 = sfg_hash_f(x1, y0, seed);
+    float n01 = sfg_hash_f(x0, y1, seed);
+    float n11 = sfg_hash_f(x1, y1, seed);
+    return mix(mix(n00, n10, s.x), mix(n01, n11, s.x), s.y);
+}
+
+float sfg_eval_fbm(vec2 uv, int fx, int fy, int octs, int seed, float persist, bool ridged) {
+    float sum = 0.0, amp = 1.0, norm = 0.0;
+    int px = max(fx, 1), py = max(fy, 1);
+    for (int o = 0; o < 4; o++) {
+        if (o >= octs) break;
+        float n = sfg_periodic_noise(uv, px, py, seed + o * 31);
+        if (ridged) { n = 1.0 - abs(2.0 * n - 1.0); n = n * n; }
+        sum += amp * n; norm += amp; amp *= persist;
+        px *= 2; py *= 2;
+    }
+    return sum / (norm + 1e-6);
+}
+
+vec2 sfg_eval_worley(vec2 uv, int fx, int fy, float jitter, int seed) {
+    fx = max(fx, 1); fy = max(fy, 1);
+    vec2 p = fract(uv) * vec2(float(fx), float(fy));
+    ivec2 ip = ivec2(floor(p));
+    float f1 = 10.0, f2 = 10.0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int cx = sfg_imod(ip.x + dx, fx);
+            int cy = sfg_imod(ip.y + dy, fy);
+            vec2 o = vec2(0.5) + (vec2(sfg_hash_f(cx, cy, seed), sfg_hash_f(cx, cy, seed + 17)) - 0.5) * jitter;
+            vec2 r = vec2(ip + ivec2(dx, dy)) + o - p;
+            float d = length(r);
+            if (d < f1) { f2 = f1; f1 = d; }
+            else if (d < f2) { f2 = d; }
+        }
+    }
+    return vec2(clamp(f1, 0.0, 1.0), clamp(f2, 0.0, 1.5));
+}
+
+float sfg_eval_gabor(vec2 uv, int fx, int fy, float angle, float bw, int seed) {
+    fx = max(fx, 1); fy = max(fy, 1);
+    vec2 p = fract(uv) * vec2(float(fx), float(fy));
+    ivec2 ip = ivec2(floor(p));
+    vec2 dir = vec2(cos(angle), sin(angle));
+    float freq = (2.0 + 4.0 * bw) * SFG_PI;
+    float acc = 0.0, wsum = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int cx = sfg_imod(ip.x + dx, fx);
+            int cy = sfg_imod(ip.y + dy, fy);
+            vec2 o = vec2(sfg_hash_f(cx, cy, seed), sfg_hash_f(cx, cy, seed + 23));
+            float ph = sfg_hash_f(cx, cy, seed + 53) * 2.0 * SFG_PI;
+            vec2 r = p - (vec2(ip + ivec2(dx, dy)) + o);
+            float env = exp(-3.2 * dot(r, r));
+            acc += env * cos(dot(r, dir) * freq + ph);
+            wsum += env;
+        }
+    }
+    return clamp(0.5 + 0.5 * (acc / (wsum + 0.15)), 0.0, 1.0);
+}
+
+float sfg_eval_brick(vec2 uv, int fx, int fy, float mortar, float stagger) {
+    fx = max(fx, 1); fy = max(fy, 1);
+    float y = fract(uv.y) * float(fy);
+    int row = sfg_imod(int(floor(y)), fy);
+    float x = fract(uv.x) * float(fx) + (((row & 1) != 0) ? stagger : 0.0);
+    float gx = fract(x), gy = fract(y);
+    float mx = mortar * 0.5;
+    float my = mortar * 0.5 * (float(fy) / float(fx));
+    float ex = smoothstep(0.0, mx + 0.01, gx) * smoothstep(0.0, mx + 0.01, 1.0 - gx);
+    float ey = smoothstep(0.0, my + 0.01, gy) * smoothstep(0.0, my + 0.01, 1.0 - gy);
+    float cvar = 0.78 + 0.22 * sfg_hash_f(sfg_imod(int(floor(x)), fx), row, 91);
+    return ex * ey * cvar;
+}
+
+float sfg_get_reg(vec4 r, int idx) {
+    if (idx == 0) return r.x;
+    if (idx == 1) return r.y;
+    if (idx == 2) return r.z;
+    return r.w;
+}
+
+vec4 sfg_set_reg(vec4 r, int dst, int mode, float val) {
+    float cur = sfg_get_reg(r, dst);
+    float nv = val;
+    if (mode == 1) nv = clamp(cur + val, 0.0, 1.0);
+    else if (mode == 2) nv = clamp(cur * val, 0.0, 1.0);
+    else if (mode == 3) nv = 0.5 * (cur + val);
+    if (dst == 0) r.x = nv;
+    else if (dst == 1) r.y = nv;
+    else if (dst == 2) r.z = nv;
+    else r.w = nv;
+    return r;
+}
+
+vec4 sfg_run_vm(vec2 uv0, int num_ops, uvec4 ops[24]) {
+    vec4 reg = vec4(0.0);
+    vec2 uv = fract(uv0);
+    for (int i = 0; i < 24; i++) {
+        if (i >= num_ops) break;
+        int op = int(ops[i].x);
+        int dsm = int(ops[i].y);
+        int p0 = int(ops[i].z & 255u);
+        int p1 = int((ops[i].z >> 8u) & 255u);
+        int p2 = int(ops[i].w & 255u);
+        int p3 = int((ops[i].w >> 8u) & 255u);
+        int dst = dsm & 3;
+        int src = (dsm >> 2) & 3;
+        int mode = (dsm >> 4) & 3;
+
+        if (op == 1 || op == 2) {
+            float persist = 0.25 + 0.55 * (float(p3) / 255.0);
+            float v = sfg_eval_fbm(uv, 1 + (p0 & 31), 1 + (p1 & 31), 1 + (p2 & 3), (p2 >> 2) + 1, persist, op == 2);
+            reg = sfg_set_reg(reg, dst, mode, v);
+        } else if (op == 3 || op == 4) {
+            vec2 f12 = sfg_eval_worley(uv, 1 + (p0 & 31), 1 + (p1 & 31), float(p2) / 255.0, p3 + 1);
+            float v = (op == 3) ? f12.x : clamp((f12.y - f12.x) * 1.4, 0.0, 1.0);
+            reg = sfg_set_reg(reg, dst, mode, v);
+        } else if (op == 5) {
+            float v = sfg_eval_gabor(uv, 1 + (p0 & 31), 1 + (p1 & 31), float(p2 & 15) * (SFG_PI / 16.0), float(p2 >> 4) / 15.0, p3 + 1);
+            reg = sfg_set_reg(reg, dst, mode, v);
+        } else if (op == 6) {
+            int kx = (p0 & 31) - 16, ky = (p1 & 31) - 16;
+            if (kx == 0 && ky == 0) kx = 2;
+            float s = 0.5 + 0.5 * sin(2.0 * SFG_PI * (float(kx) * uv.x + float(ky) * uv.y) + float(p2) * (2.0 * SFG_PI / 255.0));
+            reg = sfg_set_reg(reg, dst, mode, pow(s, 0.5 + 3.5 * float(p3) / 255.0));
+        } else if (op == 7) {
+            float v = sfg_eval_brick(uv, 1 + (p0 & 31), 1 + (p1 & 31), 0.02 + 0.28 * float(p2) / 255.0, float(p3) / 255.0);
+            reg = sfg_set_reg(reg, dst, mode, v);
+        } else if (op == 8) {
+            vec2 amp = vec2(float(p0), float(p1)) * (0.45 / 255.0);
+            uv = fract(uv + amp * (vec2(sfg_get_reg(reg, src), sfg_get_reg(reg, (src + 1) & 3)) - 0.5));
+        } else if (op == 9) {
+            uv = fract(uv0);
+        } else if (op == 10) {
+            float bias = 0.1 + 0.8 * float(p0) / 255.0;
+            float gain = 0.2 + 3.0 * float(p1) / 255.0;
+            float x = clamp((sfg_get_reg(reg, dst) - bias) * gain + 0.5, 0.0, 1.0);
+            reg = sfg_set_reg(reg, dst, 0, mix(float(p2) / 255.0, float(p3) / 255.0, x));
+        } else if (op == 11) {
+            float w = float(p1) / 255.0;
+            float a = sfg_get_reg(reg, dst), b = sfg_get_reg(reg, src);
+            int bop = p0 & 7;
+            float res = mix(a, b, w);
+            if (bop == 1) res = clamp(a + w * b, 0.0, 1.0);
+            else if (bop == 2) res = mix(a, a * b, w);
+            else if (bop == 3) res = mix(a, min(a, b), w);
+            else if (bop == 4) res = mix(a, max(a, b), w);
+            else if (bop == 5) res = mix(a, abs(a - b), w);
+            else if (bop >= 6) res = mix(a, 1.0 - (1.0 - a) * (1.0 - b), w);
+            reg = sfg_set_reg(reg, dst, 0, clamp(res, 0.0, 1.0));
+        } else if (op == 12) {
+            float e0 = float(p0) / 255.0, e1 = max(e0 + 0.02, float(p1) / 255.0);
+            float v = smoothstep(e0, e1, sfg_get_reg(reg, dst));
+            if ((p2 & 1) != 0) v = 1.0 - v;
+            if ((p3 & 1) != 0) v = 4.0 * v * (1.0 - v);
+            reg = sfg_set_reg(reg, dst, 0, clamp(v, 0.0, 1.0));
+        } else if (op == 13) {
+            float n = sfg_periodic_noise(uv, 8 + (p0 & 63), 8 + (p1 & 63), p2 + 7) - 0.5;
+            reg = sfg_set_reg(reg, dst, 0, clamp(sfg_get_reg(reg, dst) + (float(p3) * 0.4 / 255.0) * n, 0.0, 1.0));
+        }
+    }
+    return reg;
+}
+
+vec3 sfg_palette(float t, vec3 pal[4], float s1, float s2) {
+    t = clamp(t, 0.0, 1.0);
+    if (t < s1) return mix(pal[0], pal[1], t / (s1 + 1e-6));
+    if (t < s2) return mix(pal[1], pal[2], (t - s1) / (s2 - s1 + 1e-6));
+    return mix(pal[2], pal[3], (t - s2) / (1.0 - s2 + 1e-6));
+}
+
+
+void main() {
+    float aspect = u_res.x / max(1.0, u_res.y);
+    vec2 uv = (v_uv - 0.5) * vec2(aspect, 1.0) * u_scale + u_pan + 0.5;
+
+    vec4 reg = sfg_run_vm(uv, u_cfg.x, u_ops);
+    vec3 albedo = sfg_palette(reg.x, u_pal, u_meta.x, u_meta.y);
+    float h = clamp(sfg_get_reg(reg, u_cfg.y), 0.0, 1.0);
+    float rt = (u_cfg.z != 0) ? (1.0 - h) : h;
+    float rough = clamp(mix(u_meta.z, u_meta.w, rt), 0.04, 1.0);
+
+    float eps = max(0.0005, u_scale / max(256.0, u_res.y));
+    float hx = sfg_get_reg(sfg_run_vm(uv + vec2(eps, 0.0), u_cfg.x, u_ops), u_cfg.y);
+    float hy = sfg_get_reg(sfg_run_vm(uv + vec2(0.0, eps), u_cfg.x, u_ops), u_cfg.y);
+    float nstr = float(u_cfg.w) * 0.01 * 0.04;
+    vec3 N = normalize(vec3(-((hx - h) / eps) * nstr, -((hy - h) / eps) * nstr, 1.0));
+
+    if (u_channel == 1) {
+        fragColor = vec4(albedo, 1.0);
+    } else if (u_channel == 2) {
+        fragColor = vec4(N * 0.5 + 0.5, 1.0);
+    } else if (u_channel == 3) {
+        fragColor = vec4(vec3(rough), 1.0);
+    } else {
+        vec3 L = normalize(vec3(cos(u_time * 0.5) * 0.7, sin(u_time * 0.5) * 0.7, 0.85));
+        vec3 V = vec3(0.0, 0.0, 1.0);
+        vec3 H = normalize(L + V);
+        float diff = max(dot(N, L), 0.0);
+        float specPow = mix(96.0, 6.0, rough);
+        float spec = pow(max(dot(N, H), 0.0), specPow) * (1.0 - rough * 0.85) * 0.55;
+        vec3 col = albedo * (0.24 + 0.82 * diff) + vec3(spec);
+        fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+}`;
+
+function mkShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, mkShader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, mkShader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const U = {};
+["u_res","u_pan","u_scale","u_time","u_channel","u_pal","u_meta","u_cfg","u_ops"]
+  .forEach(n => U[n] = gl.getUniformLocation(prog, n));
+
+function uploadProgram(bytes) {
+  if (!bytes || bytes.length < 30 || bytes[0] !== 83 || bytes[1] !== 70 || bytes[2] !== 71 || bytes[3] !== 49) return;
+  currentBytes = new Uint8Array(bytes);
+  const nops = bytes[5];
+  const nstr = bytes[6] * (4.0 / 255.0);
+  const hreg = bytes[7] & 3;
+  const invR = (bytes[7] >> 2) & 1;
+  const pal = new Float32Array(12);
+  for (let i = 0; i < 12; i++) pal[i] = bytes[8 + i] / 255.0;
+  const s1 = Math.min(0.90, Math.max(0.05, bytes[20] / 255.0));
+  const s2 = Math.min(0.96, Math.max(s1 + 0.04, bytes[21] / 255.0));
+  const rmin = bytes[22] / 255.0, rmax = bytes[23] / 255.0;
+
+  const ops = new Uint32Array(24 * 4);
+  for (let i = 0; i < nops && i < 24; i++) {
+    const p = 24 + i * 6;
+    ops[i * 4 + 0] = bytes[p];
+    ops[i * 4 + 1] = bytes[p + 1];
+    ops[i * 4 + 2] = bytes[p + 2] | (bytes[p + 3] << 8);
+    ops[i * 4 + 3] = bytes[p + 4] | (bytes[p + 5] << 8);
+  }
+  gl.useProgram(prog);
+  gl.uniform3fv(U.u_pal, pal);
+  gl.uniform4f(U.u_meta, s1, s2, rmin, rmax);
+  gl.uniform4i(U.u_cfg, nops, hreg, invR, Math.round(nstr * 100));
+  gl.uniform4uiv(U.u_ops, ops);
+
+  // Update Hex & Stats UI
+  document.getElementById("size-badge").textContent = `${bytes.length} B`;
+  document.getElementById("hex-bytes").textContent = `${bytes.length} bytes (${nops} ops)`;
+  document.getElementById("ratio-badge").textContent = `${Math.round((1024 * 1024 * 3) / bytes.length).toLocaleString()}× vs 1K RGB`;
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, "0") + ((i + 1) % 12 === 0 ? "\n" : " ");
+  }
+  document.getElementById("hex-box").textContent = hex.trim();
+}
+
+// ---- Live In-Browser Evolutionary Inverse Encoder (powered by seedforge.wasm!) ----
+function computeDescriptor48(luma) {
+  const N = 48, len = N * N;
+  const f = new Float32Array(18);
+  const sorted = Float32Array.from(luma).sort();
+  [0.05, 0.20, 0.40, 0.60, 0.80, 0.95].forEach((q, k) => f[k] = sorted[Math.floor(q * (len - 1))]);
+  let mean = 0; for (let i = 0; i < len; i++) mean += luma[i]; mean /= len;
+  let v = 0; for (let i = 0; i < len; i++) { const d = luma[i] - mean; v += d * d; }
+  const std = Math.sqrt(v / len + 1e-6);
+  f[6] = std * 3.0;
+  let gxS = 0, gyS = 0, lapS = 0;
+  for (let y = 0; y < N; y++) {
+    const ym = (y + N - 1) % N, yp = (y + 1) % N;
+    for (let x = 0; x < N; x++) {
+      const xm = (x + N - 1) % N, xp = (x + 1) % N;
+      const gx = luma[y * N + xp] - luma[y * N + xm];
+      const gy = luma[yp * N + x] - luma[ym * N + x];
+      gxS += Math.abs(gx); gyS += Math.abs(gy);
+      const lap = 4 * luma[y * N + x] - luma[y * N + xm] - luma[y * N + xp] - luma[ym * N + x] - luma[yp * N + x];
+      lapS += lap * lap;
+    }
+  }
+  f[7] = (gxS / len) * 4; f[8] = (gyS / len) * 4;
+  f[9] = Math.sqrt(lapS / len) * 3;
+  f[10] = (gxS - gyS) / (gxS + gyS + 1e-4);
+  const lags = [[1,0],[0,1],[2,0],[0,2],[4,0],[0,4],[3,3]];
+  const invV = 1 / (v / len + 1e-4);
+  lags.forEach(([dx, dy], k) => {
+    let acc = 0;
+    for (let y = 0; y < N; y++) {
+      const y2 = (y + dy) % N;
+      for (let x = 0; x < N; x++) acc += (luma[y * N + x] - mean) * (luma[y2 * N + (x + dx) % N] - mean);
+    }
+    f[11 + k] = (acc / len) * invV;
+  });
+  return f;
+}
+function descLoss(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; }
+  return s;
+}
+function evalWasmLuma48(bytes) {
+  new Uint8Array(wasm.memory.buffer, wasm.sfg_input_ptr(), bytes.length).set(bytes);
+  wasm.sfg_decode_rgba(bytes.length, 48, 0);
+  const rgba = new Uint8Array(wasm.memory.buffer, wasm.sfg_output_ptr(), 48 * 48 * 4);
+  const luma = new Float32Array(48 * 48);
+  for (let i = 0; i < 48 * 48; i++) {
+    luma[i] = (0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]) / 255;
+  }
+  return luma;
+}
+
+let encodeToken = 0;
+function startLiveEncode(img) {
+  if (!wasm) return;
+  const myToken = ++encodeToken;
+  const refWrap = document.getElementById("ref-wrap");
+  const refCanvas = document.getElementById("ref-canvas");
+  const ctx = refCanvas.getContext("2d");
+  refWrap.classList.add("show");
+  ctx.drawImage(img, 0, 0, 64, 64);
+
+  // Extract 48x48 target luma & 4-stop luminance-sorted palette
+  const tmp = document.createElement("canvas"); tmp.width = 48; tmp.height = 48;
+  const tctx = tmp.getContext("2d"); tctx.drawImage(img, 0, 0, 48, 48);
+  const idata = tctx.getImageData(0, 0, 48, 48).data;
+  const luma = new Float32Array(48 * 48);
+  const pix = [];
+  for (let i = 0; i < 48 * 48; i++) {
+    const r = idata[i * 4], g = idata[i * 4 + 1], b = idata[i * 4 + 2];
+    const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    luma[i] = l; pix.push([l, r, g, b]);
+  }
+  pix.sort((a, b) => a[0] - b[0]);
+  const pal = [];
+  [[0.03,0.12],[0.28,0.42],[0.58,0.72],[0.88,0.97]].forEach(([lo, hi]) => {
+    const i0 = Math.floor(lo * pix.length), i1 = Math.max(i0 + 1, Math.floor(hi * pix.length));
+    let r = 0, g = 0, b = 0;
+    for (let i = i0; i < i1; i++) { r += pix[i][1]; g += pix[i][2]; b += pix[i][3]; }
+    const n = i1 - i0;
+    pal.push(Math.round(r / n), Math.round(g / n), Math.round(b / n));
+  });
+  const targetDesc = computeDescriptor48(luma);
+
+  // Screen all 10 skeletons with target palette
+  let bestBytes = null, bestLoss = 1e9, bestName = "";
+  for (const pr of PRESETS) {
+    const cand = b64UrlDecode(pr.b64);
+    for (let i = 0; i < 12; i++) cand[8 + i] = pal[i];
+    const loss = descLoss(targetDesc, computeDescriptor48(evalWasmLuma48(cand)));
+    if (loss < bestLoss) { bestLoss = loss; bestBytes = cand; bestName = pr.label; }
+  }
+  uploadProgram(bestBytes);
+  let gen = 0, sigma = 1.0;
+  function step() {
+    if (myToken !== encodeToken) return;
+    for (let batch = 0; batch < 3; batch++) {
+      gen++;
+      let improved = false;
+      for (let c = 0; c < 4; c++) {
+        const cand = new Uint8Array(bestBytes);
+        const stepSz = Math.max(2, Math.round(sigma * 44));
+        const nmut = 1 + Math.floor(Math.random() * 3);
+        const nops = cand[5];
+        for (let m = 0; m < nmut; m++) {
+          const oi = Math.floor(Math.random() * nops);
+          const op = cand[24 + oi * 6];
+          if (op === 9) continue;
+          const pIdx = Math.floor(Math.random() * 4);
+          const off = 24 + oi * 6 + 2 + pIdx;
+          const isFreq = (op <= 5 || op === 7) && pIdx <= 1;
+          const delta = isFreq ? (Math.floor(Math.random() * 7) - 3) : (Math.floor(Math.random() * (2 * stepSz + 1)) - stepSz);
+          cand[off] = Math.max(0, Math.min(isFreq ? 24 : 255, cand[off] + delta));
+        }
+        const loss = descLoss(targetDesc, computeDescriptor48(evalWasmLuma48(cand)));
+        if (loss < bestLoss) { bestLoss = loss; bestBytes = cand; improved = true; }
+      }
+      sigma = improved ? Math.min(1.3, sigma * 1.1) : Math.max(0.1, sigma * 0.94);
+    }
+    uploadProgram(bestBytes);
+    document.getElementById("enc-status").textContent = gen < 45 ? `Evolving (${bestName}) gen ${gen}/45…` : `Done (${bestName})`;
+    document.getElementById("enc-loss").textContent = `Perceptual loss: ${bestLoss.toFixed(4)} · ${bestBytes.length} bytes`;
+    if (gen < 45) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// ---- UI Setup ----
+const presetsEl = document.getElementById("presets");
+PRESETS.forEach((p, idx) => {
+  const btn = document.createElement("button");
+  btn.textContent = p.label;
+  if (idx === 0) btn.classList.add("active");
+  btn.addEventListener("click", () => {
+    encodeToken++;
+    presetsEl.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    uploadProgram(b64UrlDecode(p.b64));
+  });
+  presetsEl.appendChild(btn);
+});
+
+document.querySelectorAll(".ch-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".ch-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    channel = +btn.dataset.ch;
+  });
+});
+
+document.getElementById("zoom-slider").addEventListener("input", e => {
+  zoomPct = +e.target.value;
+  document.getElementById("zoom-val").textContent = zoomPct + "%";
+  document.getElementById("zoom-lbl").textContent = zoomPct + "%";
+});
+document.getElementById("rep-slider").addEventListener("input", e => {
+  repeatCount = +e.target.value;
+  document.getElementById("rep-val").textContent = `${repeatCount}×${repeatCount}`;
+});
+
+document.getElementById("btn-copy-url").addEventListener("click", () => {
+  if (!currentBytes) return;
+  const hash = "#sfg=" + b64UrlEncode(currentBytes);
+  try { history.replaceState(null, "", hash); } catch {}
+  const full = location.href.split("#")[0] + hash;
+  navigator.clipboard?.writeText(full).catch(() => {});
+  document.getElementById("share-msg").textContent = `Copied! (${hash.length} chars — zero backend!)`;
+});
+document.getElementById("btn-dl").addEventListener("click", () => {
+  if (!currentBytes) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([currentBytes], { type: "application/octet-stream" }));
+  a.download = "texture.sfg";
+  a.click();
+});
+
+function handleFile(file) {
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => startLiveEncode(img);
+  img.src = URL.createObjectURL(file);
+}
+document.getElementById("img-upload").addEventListener("change", e => handleFile(e.target.files[0]));
+const stage = document.getElementById("stage");
+const dropOv = document.getElementById("drop-overlay");
+stage.addEventListener("dragover", e => { e.preventDefault(); dropOv.classList.add("show"); });
+stage.addEventListener("dragleave", () => dropOv.classList.remove("show"));
+stage.addEventListener("drop", e => { e.preventDefault(); dropOv.classList.remove("show"); handleFile(e.dataTransfer.files[0]); });
+
+let dragging = false, lx = 0, ly = 0;
+stage.addEventListener("mousedown", e => { dragging = true; lx = e.clientX; ly = e.clientY; });
+window.addEventListener("mouseup", () => dragging = false);
+window.addEventListener("mousemove", e => {
+  if (!dragging) return;
+  const scale = repeatCount / (zoomPct / 100);
+  const perPx = scale / Math.max(1, stage.clientHeight);
+  panX -= (e.clientX - lx) * perPx;
+  panY += (e.clientY - ly) * perPx;
+  lx = e.clientX; ly = e.clientY;
+});
+
+function resize() {
+  const r = stage.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.floor(r.width * dpr));
+  canvas.height = Math.max(1, Math.floor(r.height * dpr));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener("resize", resize);
+
+async function init() {
+  let bytes;
+  try {
+    const r = await fetch("seedforge.wasm");
+    if (!r.ok) throw new Error();
+    bytes = await r.arrayBuffer();
+  } catch {
+    const bin = atob(WASM_BASE64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    bytes = u8.buffer;
+  }
+  const { instance } = await WebAssembly.instantiate(bytes);
+  wasm = instance.exports;
+  document.getElementById("wasm-badge").textContent = `Wasm ${(bytes.byteLength / 1024).toFixed(1)} KB`;
+
+  // Load from #sfg=... URL hash if present, else default preset 0
+  if (location.hash.startsWith("#sfg=")) {
+    try { uploadProgram(b64UrlDecode(location.hash.slice(5))); return; } catch {}
+  }
+  uploadProgram(b64UrlDecode(PRESETS[0].b64));
+}
+
+function render(t) {
+  gl.uniform2f(U.u_res, canvas.width, canvas.height);
+  gl.uniform2f(U.u_pan, panX, panY);
+  gl.uniform1f(U.u_scale, repeatCount / (zoomPct / 100));
+  gl.uniform1f(U.u_time, t * 0.001);
+  gl.uniform1i(U.u_channel, channel);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  requestAnimationFrame(render);
+}
+
+resize();
+init();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

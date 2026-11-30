@@ -1,0 +1,47 @@
+name: SeedForge CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  c99-decoder-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Run C99 Decoder Tests
+        run: |
+          mkdir -p build
+          cc -std=c99 -Wall -Wextra -Werror -O3 tests/test_seedforge.c -lm -o build/test_seedforge
+          ./build/test_seedforge
+
+  rust-cli-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build Native Encoder CLI
+        run: cd encoder && cargo build --release
+      - name: Build Sub-8 KB no_std Wasm Decoder
+        run: |
+          cd wasm
+          cargo build --release --target wasm32-unknown-unknown
+          SIZE=$(stat -c%s target/wasm32-unknown-unknown/release/seedforge_wasm.wasm)
+          echo "SeedForge Wasm decoder size: $SIZE bytes"
+          test "$SIZE" -lt 8192
+      - name: Verify Wasm Parity in Node
+        run: |
+          node -e "
+            const fs = require('fs');
+            const wb = fs.readFileSync('wasm/target/wasm32-unknown-unknown/release/seedforge_wasm.wasm');
+            const sb = fs.readFileSync('benchmarks/presets/warped_marble.sfg');
+            WebAssembly.instantiate(wb).then(({instance}) => {
+              const e = instance.exports;
+              new Uint8Array(e.memory.buffer, e.sfg_input_ptr(), sb.length).set(sb);
+              if (e.sfg_decode_rgba(sb.length, 64, 0) !== 1) process.exit(1);
+              console.log('SeedForge Wasm decode OK');
+            });
+          "

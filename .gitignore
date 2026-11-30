@@ -1,0 +1,15 @@
+build/
+target/
+*.exe
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.dylib
+*.out
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+tests/out/
