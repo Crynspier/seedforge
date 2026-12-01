@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""Bundle decoders/seedforge.glsl, demo/seedforge.wasm, and 10 .sfg presets into demo/index.html."""
+"""Sync decoders/seedforge.glsl, Wasm, and presets.json into demo/."""
 import base64
 import json
 import pathlib
+import shutil
 
 repo = pathlib.Path(__file__).resolve().parent.parent
-tpl = (repo / "demo" / "template.html").read_text(encoding="utf-8")
-glsl = (repo / "decoders" / "seedforge.glsl").read_text(encoding="utf-8")
-wasm_b64 = base64.b64encode((repo / "demo" / "seedforge.wasm").read_bytes()).decode("ascii")
+shutil.copy2(repo / "decoders" / "seedforge.glsl", repo / "demo" / "seedforge.glsl")
+wasm_src = (
+    repo / "wasm" / "target" / "wasm32-unknown-unknown" / "release"
+    / "seedforge_wasm.wasm"
+)
+if wasm_src.exists():
+    shutil.copy2(wasm_src, repo / "demo" / "seedforge.wasm")
 
 preset_meta = [
-    ("granite_fbm",      "Granite Rock"),
-    ("warped_marble",    "Carrara Marble"),
-    ("cracked_voronoi",  "Cracked Earth"),
+    ("granite_fbm", "Granite Rock"),
+    ("warped_marble", "Carrara Marble"),
+    ("cracked_voronoi", "Cracked Earth"),
     ("anisotropic_bark", "Weathered Bark"),
-    ("gabor_fabric",     "Woven Fabric"),
-    ("pitted_rust",      "Oxidized Rust"),
-    ("staggered_brick",  "Terracotta Brick"),
+    ("gabor_fabric", "Woven Fabric"),
+    ("pitted_rust", "Oxidized Rust"),
+    ("staggered_brick", "Terracotta Brick"),
     ("cellular_pebbles", "River Pebbles"),
-    ("rippled_sand",     "Desert Ripples"),
-    ("cumulus_clouds",   "Cumulus Clouds"),
+    ("rippled_sand", "Desert Ripples"),
+    ("cumulus_clouds", "Cumulus Clouds"),
 ]
 presets = []
 for fname, label in preset_meta:
@@ -27,10 +32,7 @@ for fname, label in preset_meta:
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     presets.append({"id": fname, "label": label, "b64": b64})
 
-out = (
-    tpl.replace("__SEEDFORGE_GLSL__", glsl)
-       .replace("__SEEDFORGE_WASM_BASE64__", wasm_b64)
-       .replace("__SEEDFORGE_PRESETS_JSON__", json.dumps(presets))
+(repo / "demo" / "presets.json").write_text(
+    json.dumps(presets, indent=2) + "\n", encoding="utf-8", newline="\n"
 )
-(repo / "demo" / "index.html").write_text(out, encoding="utf-8", newline="\n")
-print(f"Built standalone SeedForge demo/index.html ({len(out):,} bytes)")
+print("Synced demo/seedforge.glsl, demo/seedforge.wasm, and demo/presets.json.")

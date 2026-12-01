@@ -1,0 +1,52 @@
+[
+  {
+    "id": "granite_fbm",
+    "label": "Granite Rock",
+    "b64": "U0ZHMQEIbgAqLDBfYmiYm57X1M5Vr4LrAQEDAwqMAQIFBR6HCAQwMAAAAQAEBC-bAgEGBj54CwQASwAADQAcHAlGCgCAcwz1"
+  },
+  {
+    "id": "warped_marble",
+    "label": "Carrara Marble",
+    "b64": "U0ZHMQEINwA-QkqKjpTU0s729PBBpSN4AQECAg-bAQIDAyeRCASReAAABgATEh4cAgEEBBeWCwQCggAADAASrwAACgBzcxT4"
+  },
+  {
+    "id": "cracked_voronoi",
+    "label": "Cracked Earth",
+    "b64": "U0ZHMQEIuQQYFBJOQDSEbFawlHY3pYz1AQEEBBJ4AQIEBCJ4CAQqKgAABAAFBdwODAASWgAAAQEICDKMCwQCVQAADQAYGAU8"
+  },
+  {
+    "id": "anisotropic_bark",
+    "label": "Weathered Bark",
+    "b64": "U0ZHMQEImwAiFg5KMB50TjKedFBLqqD1AQECBgeRAQIDARp9CARLGQAAAgAJAjebBgEWEApBCwQAWgAADQAkDAtBCgB-fQry"
+  },
+  {
+    "id": "gabor_fabric",
+    "label": "Woven Fabric",
+    "b64": "U0ZHMQEIVQAmNEhAVnZshqiovNZVr6_1BQAMDGAEBQEMDGgTCwQAgAAAAQIDAxZuCwgANwAADQAgIAMtCgCAbg_wCQAAAAAA"
+  },
+  {
+    "id": "pitted_rust",
+    "label": "Oxidized Rust",
+    "b64": "U0ZHMQEIjAQwGBJ2LhayViLYij5GpW71AQEDAwulAQIFBSqWCARBQQAAAwAHB-sVAQEGBkeqCwQAjAAADQAoKB1zCgCEggj4"
+  },
+  {
+    "id": "staggered_brick",
+    "label": "Terracotta Brick",
+    "b64": "U0ZHMQEIrwQ4NDCEOiqoTDTEaEo3m5bwAQEFBQ5uAQIFBR5uCAQODgAABwADBzyAAQEJCTqRCwQCWgAADQAcHBNLCgB4cwr1"
+  },
+  {
+    "id": "cellular_pebbles",
+    "label": "River Pebbles",
+    "b64": "U0ZHMQEIpQAkJihWXGKQlJLGwrhBpVrSAQEEBBpuAQIEBCZuCAQcHAAAAwAHB-YhDAAFvgEABAEHB-YhCwQCjAAADQAeHgwt"
+  },
+  {
+    "id": "rippled_sand",
+    "label": "Desert Ripples",
+    "b64": "U0ZHMQEIeACEaEawkGTUtobu2K5Vr5brAQECAwp9AQIDAhZ9CARENAAABgAQGAAoBQEECkgLCwQAWgAADQAwMA83CgCAaRTw"
+  },
+  {
+    "id": "cumulus_clouds",
+    "label": "Cumulus Clouds",
+    "b64": "U0ZHMQEIHgAwYJ5wntDG2Oz4-v9atNL6AQECAgeMAQICAhOMCARQUAAAAQACAiObAQEEBDORCwQGbgAADABB3AAACgCAZAr6"
+  }
+]

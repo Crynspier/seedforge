@@ -95,6 +95,11 @@ int main(void) {
     uint8_t *alb = (uint8_t *)malloc((size_t)(W * W * 3));
     uint8_t *nrm = (uint8_t *)malloc((size_t)(W * W * 3));
     uint8_t *rgh = (uint8_t *)malloc((size_t)(W * W));
+    if (!alb || !nrm || !rgh) {
+        fprintf(stderr, "FAIL: out of memory allocating render buffers\n");
+        free(alb); free(nrm); free(rgh); free(raw);
+        return 1;
+    }
     clock_t t0 = clock();
     sfg_render_tile(&prog, W, W, alb, nrm, rgh);
     double ms = 1000.0 * (double)(clock() - t0) / (double)CLOCKS_PER_SEC;

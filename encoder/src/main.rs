@@ -34,8 +34,8 @@ impl Program {
         out.push(self.ops.len() as u8);
         out.push(self.normal_strength);
         out.push(self.flags);
-        for s in 0..4 {
-            out.extend_from_slice(&self.palette[s]);
+        for slot in &self.palette {
+            out.extend_from_slice(slot);
         }
         out.extend_from_slice(&self.ramp_meta);
         for op in &self.ops {
@@ -49,12 +49,12 @@ impl Program {
             return Err("Invalid .sfg header".into());
         }
         let nops = b[5] as usize;
-        if nops < 1 || nops > 24 || b.len() < 24 + nops * 6 {
+        if !(1..=24).contains(&nops) || b.len() < 24 + nops * 6 {
             return Err("Invalid .sfg opcode count or truncated file".into());
         }
         let mut palette = [[0u8; 3]; 4];
-        for s in 0..4 {
-            palette[s] = [b[8 + s * 3], b[9 + s * 3], b[10 + s * 3]];
+        for (s, slot) in palette.iter_mut().enumerate() {
+            *slot = [b[8 + s * 3], b[9 + s * 3], b[10 + s * 3]];
         }
         let ramp_meta = [b[20], b[21], b[22], b[23]];
         let mut ops = Vec::with_capacity(nops);
@@ -102,14 +102,29 @@ fn periodic_noise(u: f32, v: f32, px: i32, py: i32, seed: i32) -> f32 {
     let b = hash_f(x0, y1, seed) + (hash_f(x1, y1, seed) - hash_f(x0, y1, seed)) * sx;
     a + (b - a) * sy
 }
-fn eval_fbm(u: f32, v: f32, fx: i32, fy: i32, octs: i32, seed: i32, persist: f32, ridged: bool) -> f32 {
+struct FbmSpec {
+    fx: i32,
+    fy: i32,
+    octs: i32,
+    seed: i32,
+    persist: f32,
+    ridged: bool,
+}
+
+fn eval_fbm(u: f32, v: f32, spec: FbmSpec) -> f32 {
     let (mut sum, mut amp, mut norm) = (0.0f32, 1.0f32, 0.0f32);
-    let (mut px, mut py) = (fx.max(1), fy.max(1));
-    for o in 0..octs {
-        let mut n = periodic_noise(u, v, px, py, seed + o * 31);
-        if ridged { n = 1.0 - (2.0 * n - 1.0).abs(); n *= n; }
-        sum += amp * n; norm += amp; amp *= persist;
-        px *= 2; py *= 2;
+    let (mut px, mut py) = (spec.fx.max(1), spec.fy.max(1));
+    for o in 0..spec.octs {
+        let mut n = periodic_noise(u, v, px, py, spec.seed + o * 31);
+        if spec.ridged {
+            n = 1.0 - (2.0 * n - 1.0).abs();
+            n *= n;
+        }
+        sum += amp * n;
+        norm += amp;
+        amp *= spec.persist;
+        px *= 2;
+        py *= 2;
     }
     sum / (norm + 1e-6)
 }
@@ -188,8 +203,18 @@ fn run_vm(prog: &Program, u0: f32, v0: f32) -> [f32; 4] {
         match ins.op {
             1 | 2 => {
                 let persist = 0.25 + 0.55 * (ins.p3 as f32 / 255.0);
-                let val = eval_fbm(u, v, 1 + (ins.p0 & 31) as i32, 1 + (ins.p1 & 31) as i32,
-                                   1 + (ins.p2 & 3) as i32, (ins.p2 >> 2) as i32 + 1, persist, ins.op == 2);
+                let val = eval_fbm(
+                    u,
+                    v,
+                    FbmSpec {
+                        fx: 1 + (ins.p0 & 31) as i32,
+                        fy: 1 + (ins.p1 & 31) as i32,
+                        octs: 1 + (ins.p2 & 3) as i32,
+                        seed: (ins.p2 >> 2) as i32 + 1,
+                        persist,
+                        ridged: ins.op == 2,
+                    },
+                );
                 write(&mut reg, val);
             }
             3 | 4 => {
@@ -270,10 +295,10 @@ fn eval_palette(prog: &Program, t: f32) -> [f32; 3] {
                       else if t < s2 { (1, 2, (t - s1) / (s2 - s1 + 1e-6)) }
                       else { (2, 3, (t - s2) / (1.0 - s2 + 1e-6)) };
     let mut rgb = [0.0f32; 3];
-    for c in 0..3 {
+    for (c, out_c) in rgb.iter_mut().enumerate() {
         let a = prog.palette[i0][c] as f32 / 255.0;
         let b = prog.palette[i1][c] as f32 / 255.0;
-        rgb[c] = a + (b - a) * f;
+        *out_c = a + (b - a) * f;
     }
     rgb
 }
@@ -304,9 +329,16 @@ fn read_ppm(path: &str) -> Result<ImageRgb, String> {
     let w: usize = next_tok(&mut i)?.parse().map_err(|_| "Bad width")?;
     let h: usize = next_tok(&mut i)?.parse().map_err(|_| "Bad height")?;
     let _maxv: usize = next_tok(&mut i)?.parse().map_err(|_| "Bad maxval")?;
+    if w == 0 || h == 0 {
+        return Err("PPM dimensions must be non-zero".into());
+    }
+    let expected = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(|| "PPM dimensions overflow".to_string())?;
     if i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
-    if bytes.len() < i + w * h * 3 { return Err("Truncated PPM data".into()); }
-    Ok(ImageRgb { w, h, data: bytes[i..i + w * h * 3].to_vec() })
+    if bytes.len() < i + expected { return Err("Truncated PPM data".into()); }
+    Ok(ImageRgb { w, h, data: bytes[i..i + expected].to_vec() })
 }
 
 fn write_ppm(path: &str, w: usize, h: usize, rgb: &[u8]) -> Result<(), String> {
@@ -410,7 +442,15 @@ fn compute_descriptor(luma: &[f32], n: usize) -> [f32; 28] {
 fn descriptor_loss(a: &[f32; 28], b: &[f32; 28]) -> f32 {
     let mut s = 0.0f32;
     for i in 0..28 {
-        let w = if i < 7 { 1.4 } else if i >= 10 && i < 16 { 1.6 } else if i >= 20 { 1.3 } else { 1.1 };
+        let w = if i < 7 {
+            1.4
+        } else if (10..16).contains(&i) {
+            1.6
+        } else if i >= 20 {
+            1.3
+        } else {
+            1.1
+        };
         let d = a[i] - b[i];
         s += w * d * d;
     }
@@ -536,7 +576,7 @@ fn canonical_skeletons(pal: [[u8; 3]; 4]) -> Vec<(&'static str, Program)> {
         ("gabor_fabric", Program {
             normal_strength: 85, flags: 0, palette: pal, ramp_meta: [85, 175, 175, 245],
             ops: vec![
-                Op { op: 5,  dsm: dsm(0,0,0), p0: 12, p1: 12, p2: (6<<4)|0, p3: 4 },
+                Op { op: 5,  dsm: dsm(0,0,0), p0: 12, p1: 12, p2: 6 << 4, p3: 4 },
                 Op { op: 5,  dsm: dsm(1,0,0), p0: 12, p1: 12, p2: (6<<4)|8, p3: 19 },
                 Op { op: 11, dsm: dsm(0,1,0), p0: 0, p1: 128, p2: 0, p3: 0 },
                 Op { op: 1,  dsm: dsm(2,0,0), p0: 3, p1: 3, p2: (5<<2)|2, p3: 110 },
@@ -682,10 +722,9 @@ fn encode_image(img: &ImageRgb, iters: usize) -> (Program, &'static str, f32) {
     let mut rng = Rng(0x5eed_f046_e123_4567);
 
     let per_skel = (iters / 2).max(20);
-    for s_idx in 0..2.min(ranked.len()) {
-        let mut cur_loss = ranked[s_idx].0;
-        let mut cur_prog = ranked[s_idx].2.clone();
-        let cur_name = ranked[s_idx].1;
+    for (init_loss, cur_name, init_prog) in ranked.iter().take(2) {
+        let mut cur_loss = *init_loss;
+        let mut cur_prog = init_prog.clone();
         let mut sigma = 1.0f32;
         for _gen in 0..per_skel {
             let mut improved = false;
@@ -738,131 +777,259 @@ fn op_name(op: u8) -> &'static str {
     }
 }
 
+fn cmd_encode(args: &[String]) -> Result<(), String> {
+    if args.len() < 5 || args[3] != "-o" {
+        return Err("Usage: seedforge encode <in.ppm> -o <out.sfg> [--iters N]".into());
+    }
+    let in_path = &args[2];
+    let out_path = &args[4];
+    let mut iters = 120usize;
+    for i in 5..args.len() {
+        if args[i] == "--iters" && i + 1 < args.len() {
+            iters = args[i + 1]
+                .parse()
+                .map_err(|_| format!("Invalid --iters value: {}", args[i + 1]))?;
+        }
+    }
+    let t0 = Instant::now();
+    let img = read_ppm(in_path)?;
+    let (prog, skel, loss) = encode_image(&img, iters);
+    let bytes = prog.to_bytes();
+    fs::write(out_path, &bytes).map_err(|e| format!("Failed writing {}: {}", out_path, e))?;
+    let raw_bytes = img.w * img.h * 3;
+    println!(
+        "Encoded {} ({}x{}, {} B raw) -> {} ({} B, {:.0}x ratio)",
+        in_path,
+        img.w,
+        img.h,
+        raw_bytes,
+        out_path,
+        bytes.len(),
+        raw_bytes as f64 / bytes.len() as f64
+    );
+    println!(
+        "  Best skeleton: {} | Perceptual loss: {:.4} | Time: {:.2} s",
+        skel,
+        loss,
+        t0.elapsed().as_secs_f64()
+    );
+    println!("  URL hash     : #sfg={}", base64_encode(&bytes));
+    Ok(())
+}
+
+fn render_decoded_maps(prog: &Program, size: usize, want_normal: bool) -> (Vec<u8>, Vec<u8>) {
+    let mut albedo = vec![0u8; size * size * 3];
+    let mut normal = if want_normal { vec![0u8; size * size * 3] } else { Vec::new() };
+    let eps = 1.0 / size as f32;
+    let hreg = (prog.flags & 3) as usize;
+    let nstr = prog.normal_strength as f32 * (4.0 / 255.0);
+    for y in 0..size {
+        let v = (y as f32 + 0.5) * eps;
+        for x in 0..size {
+            let u = (x as f32 + 0.5) * eps;
+            let reg = run_vm(prog, u, v);
+            let rgb = eval_palette(prog, reg[0]);
+            let idx = (y * size + x) * 3;
+            albedo[idx] = (rgb[0] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            albedo[idx + 1] = (rgb[1] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            albedo[idx + 2] = (rgb[2] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            if want_normal {
+                let hx = run_vm(prog, u + eps, v)[hreg];
+                let hy = run_vm(prog, u, v + eps)[hreg];
+                let nx = -((hx - reg[hreg]) / eps) * nstr * 0.04;
+                let ny = -((hy - reg[hreg]) / eps) * nstr * 0.04;
+                let inv = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
+                normal[idx] = ((nx * inv * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                normal[idx + 1] = ((ny * inv * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                normal[idx + 2] = ((inv * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    (albedo, normal)
+}
+
+fn cmd_decode(args: &[String]) -> Result<(), String> {
+    if args.len() < 5 || args[3] != "-o" {
+        return Err("Usage: seedforge decode <in.sfg> -o <out.ppm> [--size 512] [--normal n.ppm]".into());
+    }
+    let bytes = fs::read(&args[2]).map_err(|e| format!("Failed reading {}: {}", args[2], e))?;
+    let prog = Program::from_bytes(&bytes)?;
+    let mut size = 512usize;
+    let mut norm_path: Option<String> = None;
+    for i in 5..args.len() {
+        if args[i] == "--size" && i + 1 < args.len() {
+            size = args[i + 1]
+                .parse()
+                .map_err(|_| format!("Invalid --size value: {}", args[i + 1]))?;
+        }
+        if args[i] == "--normal" && i + 1 < args.len() {
+            norm_path = Some(args[i + 1].clone());
+        }
+    }
+    if size == 0 || size > 8192 {
+        return Err(format!("--size must be in 1..=8192, got {}", size));
+    }
+    let (albedo, normal) = render_decoded_maps(&prog, size, norm_path.is_some());
+    write_ppm(&args[4], size, size, &albedo)?;
+    if let Some(np) = norm_path {
+        write_ppm(&np, size, size, &normal)?;
+    }
+    println!(
+        "Decoded {} ({} B) -> {} ({}x{})",
+        args[2],
+        bytes.len(),
+        args[4],
+        size,
+        size
+    );
+    Ok(())
+}
+
+fn cmd_inspect(args: &[String]) -> Result<(), String> {
+    if args.len() < 3 {
+        return Err("Usage: seedforge inspect <input.sfg>".into());
+    }
+    let bytes = fs::read(&args[2]).map_err(|e| format!("Failed reading {}: {}", args[2], e))?;
+    let prog = Program::from_bytes(&bytes)?;
+    println!(
+        "SeedForge v1 Program: {} ({} bytes, {} ops)",
+        args[2],
+        bytes.len(),
+        prog.ops.len()
+    );
+    println!("URL Hash: #sfg={}", base64_encode(&bytes));
+    print!("Hex     :");
+    for (i, b) in bytes.iter().enumerate() {
+        if i % 16 == 0 {
+            print!("\n  {:04x}: ", i);
+        }
+        print!("{:02x} ", b);
+    }
+    println!("\nInstructions:");
+    for (i, op) in prog.ops.iter().enumerate() {
+        println!(
+            "  {:02}: {:12} dst=R{} src=R{} mode={} params=[{}, {}, {}, {}]",
+            i,
+            op_name(op.op),
+            op.dsm & 3,
+            (op.dsm >> 2) & 3,
+            (op.dsm >> 4) & 3,
+            op.p0,
+            op.p1,
+            op.p2,
+            op.p3
+        );
+    }
+    Ok(())
+}
+
+fn cmd_presets(args: &[String]) -> Result<(), String> {
+    if args.len() < 3 {
+        return Err("Usage: seedforge presets <out_dir>".into());
+    }
+    let dir = Path::new(&args[2]);
+    fs::create_dir_all(dir).map_err(|e| format!("Failed creating {}: {}", dir.display(), e))?;
+    let palettes: [(&str, [[u8; 3]; 4]); 10] = [
+        ("granite_fbm", [[42, 44, 48], [95, 98, 104], [152, 155, 158], [215, 212, 206]]),
+        ("warped_marble", [[62, 66, 74], [138, 142, 148], [212, 210, 206], [246, 244, 240]]),
+        ("cracked_voronoi", [[24, 20, 18], [78, 64, 52], [132, 108, 86], [176, 148, 118]]),
+        ("anisotropic_bark", [[34, 22, 14], [74, 48, 30], [116, 78, 50], [158, 116, 80]]),
+        ("gabor_fabric", [[38, 52, 72], [64, 86, 118], [108, 134, 168], [168, 188, 214]]),
+        ("pitted_rust", [[48, 24, 18], [118, 46, 22], [178, 86, 34], [216, 138, 62]]),
+        ("staggered_brick", [[56, 52, 48], [132, 58, 42], [168, 76, 52], [196, 104, 74]]),
+        ("cellular_pebbles", [[36, 38, 40], [86, 92, 98], [144, 148, 146], [198, 194, 184]]),
+        ("rippled_sand", [[132, 104, 70], [176, 144, 100], [212, 182, 134], [238, 216, 174]]),
+        ("cumulus_clouds", [[48, 96, 158], [112, 158, 208], [198, 216, 236], [248, 250, 255]]),
+    ];
+    for (idx, (name, pal)) in palettes.iter().enumerate() {
+        let skels = canonical_skeletons(*pal);
+        let bytes = skels[idx].1.to_bytes();
+        let out_file = dir.join(format!("{}.sfg", name));
+        fs::write(&out_file, &bytes)
+            .map_err(|e| format!("Failed writing {}: {}", out_file.display(), e))?;
+        println!(
+            "Wrote {:24} ({} bytes) #sfg={}",
+            out_file.display(),
+            bytes.len(),
+            base64_encode(&bytes)
+        );
+    }
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    if args.len() < 2 {
+        return Err(
+            "SeedForge v1.0 — Asymmetric Inverse-Procedural Micro-Codec\n\
+             Usage:\n  \
+             seedforge encode <input.ppm> -o <out.sfg> [--iters 120]\n  \
+             seedforge decode <input.sfg> -o <albedo.ppm> [--size 512] [--normal norm.ppm]\n  \
+             seedforge inspect <input.sfg>\n  \
+             seedforge presets <out_dir>"
+                .into(),
+        );
+    }
+    match args[1].as_str() {
+        "encode" => cmd_encode(args),
+        "decode" => cmd_decode(args),
+        "inspect" => cmd_inspect(args),
+        "presets" => cmd_presets(args),
+        other => Err(format!("Unknown command: {}", other)),
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        eprintln!("SeedForge v1.0 — Asymmetric Inverse-Procedural Micro-Codec");
-        eprintln!("Usage:");
-        eprintln!("  seedforge encode <input.ppm> -o <out.sfg> [--iters 120]");
-        eprintln!("  seedforge decode <input.sfg> -o <albedo.ppm> [--size 512] [--normal norm.ppm]");
-        eprintln!("  seedforge inspect <input.sfg>");
-        eprintln!("  seedforge presets <out_dir>");
+    if let Err(err) = run(&args) {
+        eprintln!("Error: {}", err);
         std::process::exit(1);
     }
+}
 
-    match args[1].as_str() {
-        "encode" => {
-            if args.len() < 5 || args[3] != "-o" {
-                eprintln!("Usage: seedforge encode <in.ppm> -o <out.sfg> [--iters N]");
-                std::process::exit(1);
-            }
-            let in_path = &args[2];
-            let out_path = &args[4];
-            let mut iters = 120usize;
-            for i in 5..args.len() {
-                if args[i] == "--iters" && i + 1 < args.len() {
-                    iters = args[i + 1].parse().unwrap_or(120);
-                }
-            }
-            let t0 = Instant::now();
-            let img = read_ppm(in_path).unwrap_or_else(|e| { eprintln!("Error: {}", e); std::process::exit(1); });
-            let (prog, skel, loss) = encode_image(&img, iters);
-            let bytes = prog.to_bytes();
-            fs::write(out_path, &bytes).unwrap();
-            let raw_bytes = img.w * img.h * 3;
-            println!("Encoded {} ({}x{}, {} B raw) -> {} ({} B, {:.0}x ratio)",
-                     in_path, img.w, img.h, raw_bytes, out_path, bytes.len(), raw_bytes as f64 / bytes.len() as f64);
-            println!("  Best skeleton: {} | Perceptual loss: {:.4} | Time: {:.2} s",
-                     skel, loss, t0.elapsed().as_secs_f64());
-            println!("  URL hash     : #sfg={}", base64_encode(&bytes));
-        }
-        "decode" => {
-            if args.len() < 5 || args[3] != "-o" {
-                eprintln!("Usage: seedforge decode <in.sfg> -o <out.ppm> [--size 512] [--normal n.ppm]");
-                std::process::exit(1);
-            }
-            let bytes = fs::read(&args[2]).unwrap();
-            let prog = Program::from_bytes(&bytes).unwrap();
-            let mut size = 512usize;
-            let mut norm_path: Option<String> = None;
-            for i in 5..args.len() {
-                if args[i] == "--size" && i + 1 < args.len() { size = args[i + 1].parse().unwrap_or(512); }
-                if args[i] == "--normal" && i + 1 < args.len() { norm_path = Some(args[i + 1].clone()); }
-            }
-            let mut albedo = vec![0u8; size * size * 3];
-            let mut normal = if norm_path.is_some() { vec![0u8; size * size * 3] } else { Vec::new() };
-            let eps = 1.0 / size as f32;
-            let hreg = (prog.flags & 3) as usize;
-            let nstr = prog.normal_strength as f32 * (4.0 / 255.0);
-            for y in 0..size {
-                let v = (y as f32 + 0.5) * eps;
-                for x in 0..size {
-                    let u = (x as f32 + 0.5) * eps;
-                    let reg = run_vm(&prog, u, v);
-                    let rgb = eval_palette(&prog, reg[0]);
-                    let idx = (y * size + x) * 3;
-                    albedo[idx] = (rgb[0] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 1] = (rgb[1] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 2] = (rgb[2] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                    if norm_path.is_some() {
-                        let hx = run_vm(&prog, u + eps, v)[hreg];
-                        let hy = run_vm(&prog, u, v + eps)[hreg];
-                        let nx = -((hx - reg[hreg]) / eps) * nstr * 0.04;
-                        let ny = -((hy - reg[hreg]) / eps) * nstr * 0.04;
-                        let inv = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
-                        normal[idx] = ((nx * inv * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                        normal[idx + 1] = ((ny * inv * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                        normal[idx + 2] = ((inv * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-                    }
-                }
-            }
-            write_ppm(&args[4], size, size, &albedo).unwrap();
-            if let Some(np) = norm_path { write_ppm(&np, size, size, &normal).unwrap(); }
-            println!("Decoded {} ({} B) -> {} ({}x{})", args[2], bytes.len(), args[4], size, size);
-        }
-        "inspect" => {
-            let bytes = fs::read(&args[2]).unwrap();
-            let prog = Program::from_bytes(&bytes).unwrap();
-            println!("SeedForge v1 Program: {} ({} bytes, {} ops)", args[2], bytes.len(), prog.ops.len());
-            println!("URL Hash: #sfg={}", base64_encode(&bytes));
-            print!("Hex     :");
-            for (i, b) in bytes.iter().enumerate() {
-                if i % 16 == 0 { print!("\n  {:04x}: ", i); }
-                print!("{:02x} ", b);
-            }
-            println!("\nInstructions:");
-            for (i, op) in prog.ops.iter().enumerate() {
-                println!("  {:02}: {:12} dst=R{} src=R{} mode={} params=[{}, {}, {}, {}]",
-                         i, op_name(op.op), op.dsm & 3, (op.dsm >> 2) & 3, (op.dsm >> 4) & 3,
-                         op.p0, op.p1, op.p2, op.p3);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn program_roundtrip_and_validation() {
+        let pal = [[20, 30, 40], [80, 90, 100], [150, 160, 170], [220, 230, 240]];
+        let skels = canonical_skeletons(pal);
+        let bytes = skels[0].1.to_bytes();
+        assert_eq!(bytes.len(), 72);
+        let parsed = Program::from_bytes(&bytes).expect("valid .sfg must parse");
+        assert_eq!(parsed.to_bytes(), bytes);
+        assert!(Program::from_bytes(&bytes[..20]).is_err());
+        let mut bad = bytes.clone();
+        bad[0] = b'X';
+        assert!(Program::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn encode_image_produces_valid_72_byte_program() {
+        let n = 48usize;
+        let mut data = vec![0u8; n * n * 3];
+        for y in 0..n {
+            for x in 0..n {
+                let s = (((x as f32 * 0.4).sin() * (y as f32 * 0.4).cos()) * 0.5 + 0.5) * 220.0;
+                let idx = (y * n + x) * 3;
+                data[idx] = s as u8;
+                data[idx + 1] = (s * 0.85) as u8;
+                data[idx + 2] = (s * 0.7) as u8;
             }
         }
-        "presets" => {
-            let dir = Path::new(&args[2]);
-            fs::create_dir_all(dir).unwrap();
-            let palettes: [(&str, [[u8;3];4]); 10] = [
-                ("granite_fbm",      [[42,44,48],[95,98,104],[152,155,158],[215,212,206]]),
-                ("warped_marble",    [[62,66,74],[138,142,148],[212,210,206],[246,244,240]]),
-                ("cracked_voronoi",  [[24,20,18],[78,64,52],[132,108,86],[176,148,118]]),
-                ("anisotropic_bark", [[34,22,14],[74,48,30],[116,78,50],[158,116,80]]),
-                ("gabor_fabric",     [[38,52,72],[64,86,118],[108,134,168],[168,188,214]]),
-                ("pitted_rust",      [[48,24,18],[118,46,22],[178,86,34],[216,138,62]]),
-                ("staggered_brick",  [[56,52,48],[132,58,42],[168,76,52],[196,104,74]]),
-                ("cellular_pebbles", [[36,38,40],[86,92,98],[144,148,146],[198,194,184]]),
-                ("rippled_sand",     [[132,104,70],[176,144,100],[212,182,134],[238,216,174]]),
-                ("cumulus_clouds",   [[48,96,158],[112,158,208],[198,216,236],[248,250,255]]),
-            ];
-            for (idx, (name, pal)) in palettes.iter().enumerate() {
-                let skels = canonical_skeletons(*pal);
-                let bytes = skels[idx].1.to_bytes();
-                let out_file = dir.join(format!("{}.sfg", name));
-                fs::write(&out_file, &bytes).unwrap();
-                println!("Wrote {:24} ({} bytes) #sfg={}", out_file.display(), bytes.len(), base64_encode(&bytes));
-            }
-        }
-        _ => {
-            eprintln!("Unknown command: {}", args[1]);
-            std::process::exit(1);
-        }
+        let img = ImageRgb { w: n, h: n, data };
+        let (prog, _skel, loss) = encode_image(&img, 40);
+        let bytes = prog.to_bytes();
+        assert_eq!(bytes.len(), 72);
+        assert!(loss.is_finite() && loss >= 0.0);
+        let (albedo, normal) = render_decoded_maps(&prog, 16, true);
+        assert_eq!(albedo.len(), 16 * 16 * 3);
+        assert_eq!(normal.len(), 16 * 16 * 3);
+    }
+
+    #[test]
+    fn base64_url_encoding_is_unpadded() {
+        assert_eq!(base64_encode(b"SFG1"), "U0ZHMQ");
+        assert_eq!(base64_encode(&[0xfb, 0xff]), "-_8");
     }
 }

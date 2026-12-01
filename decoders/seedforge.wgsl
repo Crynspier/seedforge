@@ -203,3 +203,36 @@ fn sfg_run_vm(uv0: vec2<f32>, u: SfgUniforms) -> vec4<f32> {
     }
     return reg;
 }
+
+fn sfg_palette(t_in: f32, u: SfgUniforms) -> vec3<f32> {
+    let t = clamp(t_in, 0.0, 1.0);
+    let s1 = u.meta.x;
+    let s2 = u.meta.y;
+    if (t < s1) {
+        return mix(u.pal0.rgb, u.pal1.rgb, t / (s1 + 1e-6));
+    }
+    if (t < s2) {
+        return mix(u.pal1.rgb, u.pal2.rgb, (t - s1) / (s2 - s1 + 1e-6));
+    }
+    return mix(u.pal2.rgb, u.pal3.rgb, (t - s2) / (1.0 - s2 + 1e-6));
+}
+
+struct SfgPbrSample {
+    albedo: vec3<f32>,
+    normal: vec3<f32>,
+    roughness: f32,
+    height: f32,
+};
+
+fn sfg_eval_pbr(uv: vec2<f32>, eps: f32, u: SfgUniforms) -> SfgPbrSample {
+    let reg = sfg_run_vm(uv, u);
+    let albedo = sfg_palette(reg.x, u);
+    let h = clamp(sfg_get_reg(reg, u.cfg.y), 0.0, 1.0);
+    let rt = select(h, 1.0 - h, u.cfg.z != 0);
+    let roughness = clamp(mix(u.meta.z, u.meta.w, rt), 0.04, 1.0);
+    let hx = sfg_get_reg(sfg_run_vm(uv + vec2<f32>(eps, 0.0), u), u.cfg.y);
+    let hy = sfg_get_reg(sfg_run_vm(uv + vec2<f32>(0.0, eps), u), u.cfg.y);
+    let nstr = f32(u.cfg.w) * 0.0004;
+    let normal = normalize(vec3<f32>(-((hx - h) / eps) * nstr, -((hy - h) / eps) * nstr, 1.0));
+    return SfgPbrSample(albedo, normal, roughness, h);
+}

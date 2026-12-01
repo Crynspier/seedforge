@@ -10,10 +10,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build & Run C99 Decoder Tests
+      - name: Install cppcheck
+        run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - name: Run cppcheck static analysis
+        run: cppcheck --enable=warning,performance,portability --error-exitcode=1 decoders/ tests/
+      - name: Build & Run C99 Decoder Tests (-fanalyzer)
         run: |
           mkdir -p build
-          cc -std=c99 -Wall -Wextra -Werror -O3 tests/test_seedforge.c -lm -o build/test_seedforge
+          gcc -std=c99 -Wall -Wextra -Werror -Wpedantic -fanalyzer -O2 tests/test_seedforge.c -lm -o build/test_seedforge
           ./build/test_seedforge
 
   rust-cli-and-wasm:
@@ -22,12 +26,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: wasm32-unknown-unknown
-      - name: Build Native Encoder CLI
-        run: cd encoder && cargo build --release
-      - name: Build Sub-8 KB no_std Wasm Decoder
+      - name: Test, Lint & Build Native Encoder CLI
+        run: |
+          cd encoder
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+          cargo build --release
+      - name: Test, Lint & Build Sub-8 KB no_std Wasm Decoder
         run: |
           cd wasm
+          cargo test
+          cargo clippy --target wasm32-unknown-unknown -- -D warnings
           cargo build --release --target wasm32-unknown-unknown
           SIZE=$(stat -c%s target/wasm32-unknown-unknown/release/seedforge_wasm.wasm)
           echo "SeedForge Wasm decoder size: $SIZE bytes"
@@ -45,3 +56,19 @@ jobs:
               console.log('SeedForge Wasm decode OK');
             });
           "
+
+  python-and-web-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lint Python tooling (ruff)
+        run: |
+          pip install ruff
+          ruff check .
+      - name: Lint Web Demo (biome + htmlhint)
+        run: |
+          npx --yes @biomejs/biome@2.6.9 lint demo/
+          npx --yes htmlhint demo/index.html
