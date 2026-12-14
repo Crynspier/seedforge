@@ -7,14 +7,11 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="folio-shell">
-    <aside class="swatch-rail" aria-label="Material swatches and photo encoder">
+  <div class="folio-shell" id="folio-shell">
+    <aside class="swatch-rail" id="swatch-rail" aria-label="Material swatches and photo encoder">
       <header class="folio-brand">
-        <div class="brand-kicker">MATERIAL MICRO-CODEC · V1</div>
+        <div class="brand-kicker">72-BYTE PBR MICRO-CODEC · V1</div>
         <h1>SeedForge</h1>
-        <p class="brand-summary">
-          Compile tileable materials into 72-byte deterministic bytecode programs decoded with full PBR maps.
-        </p>
       </header>
 
       <section class="encoder-card" aria-labelledby="enc-heading">
@@ -55,17 +52,23 @@
       </div>
 
       <div class="loupe-overlay" aria-live="polite">
-        <div class="loupe-tag">
-          <span class="loupe-name" id="active-name">Granite Rock</span>
-          <span class="loupe-sep" aria-hidden="true">·</span>
-          <span class="loupe-mono" id="size-badge">72 B</span>
-          <span class="loupe-sep" aria-hidden="true">·</span>
-          <span class="loupe-mono" id="ratio-badge">43,691× vs 1K RGB</span>
+        <div class="loupe-bar-group">
+          <button type="button" class="drawer-toggle" id="btn-toggle-swatches" aria-expanded="true" aria-controls="swatch-rail" title="Toggle swatches (H)">Swatches</button>
+          <div class="loupe-tag">
+            <span class="loupe-name" id="active-name">Granite Rock</span>
+            <span class="loupe-sep" aria-hidden="true">·</span>
+            <span class="loupe-mono" id="size-badge">72 B</span>
+            <span class="loupe-sep" aria-hidden="true">·</span>
+            <span class="loupe-mono" id="ratio-badge">43,691× vs 1K RGB</span>
+          </div>
         </div>
-        <div class="loupe-tag">
-          <span class="loupe-mono" id="zoom-lbl">100%</span>
-          <span class="loupe-sep" aria-hidden="true">·</span>
-          <span class="loupe-mono" id="tile-lbl">2×2 T²</span>
+        <div class="loupe-bar-group">
+          <div class="loupe-tag">
+            <span class="loupe-mono" id="zoom-lbl">100%</span>
+            <span class="loupe-sep" aria-hidden="true">·</span>
+            <span class="loupe-mono" id="tile-lbl">2×2 T²</span>
+          </div>
+          <button type="button" class="drawer-toggle" id="btn-toggle-specimen" aria-expanded="true" aria-controls="specimen-sheet" title="Toggle bytecode drawer (H)">Bytecode</button>
         </div>
       </div>
 
@@ -96,7 +99,7 @@
       </section>
     </main>
 
-    <aside class="specimen-sheet" aria-label="Bytecode specimen inspector">
+    <aside class="specimen-sheet" id="specimen-sheet" aria-label="Bytecode specimen inspector">
       <div class="sheet-block">
         <div class="card-head">
           <h2>4-Stop Palette Ramp</h2>

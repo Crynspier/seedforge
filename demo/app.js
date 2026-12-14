@@ -490,7 +490,7 @@ function wireUI() {
 
   // Pointer Events for mouse + touch panning
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".control-dock")) return;
+    if (e.target.closest(".control-dock, .loupe-overlay")) return;
     activePointerId = e.pointerId;
     lastX = e.clientX;
     lastY = e.clientY;
@@ -523,6 +523,22 @@ function wireUI() {
     { passive: false },
   );
 
+  const shell = document.getElementById("folio-shell");
+  const btnSwatches = document.getElementById("btn-toggle-swatches");
+  const btnSpecimen = document.getElementById("btn-toggle-specimen");
+  const toggleLeftRail = () => {
+    const hidden = shell.classList.toggle("hide-left");
+    btnSwatches.setAttribute("aria-expanded", String(!hidden));
+    resize();
+  };
+  const toggleRightRail = () => {
+    const hidden = shell.classList.toggle("hide-right");
+    btnSpecimen.setAttribute("aria-expanded", String(!hidden));
+    resize();
+  };
+  btnSwatches.addEventListener("click", toggleLeftRail);
+  btnSpecimen.addEventListener("click", toggleRightRail);
+
   window.addEventListener("keydown", (e) => {
     if (e.target.matches("input, textarea")) return;
     if (e.key >= "1" && e.key <= "4") setChannel(Number(e.key) - 1);
@@ -532,6 +548,14 @@ function wireUI() {
       panX = 0;
       panY = 0;
       setZoom(100);
+    } else if (e.key === "h" || e.key === "H") {
+      const bothHidden =
+        shell.classList.contains("hide-left") && shell.classList.contains("hide-right");
+      shell.classList.toggle("hide-left", !bothHidden);
+      shell.classList.toggle("hide-right", !bothHidden);
+      btnSwatches.setAttribute("aria-expanded", String(bothHidden));
+      btnSpecimen.setAttribute("aria-expanded", String(bothHidden));
+      resize();
     }
   });
 
